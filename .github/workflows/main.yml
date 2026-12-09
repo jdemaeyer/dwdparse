@@ -13,7 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        # No 3.15 yet: h5py (in .[all]) has no cp315 wheel, and building it
+        # from source fails without libhdf5 on the runner. Add 3.15 once
+        # h5py publishes 3.15 wheels.
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python ${{ matrix.python-version }}

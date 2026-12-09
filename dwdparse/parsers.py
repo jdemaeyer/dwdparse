@@ -214,8 +214,8 @@ class MOSMIXParser(Parser):
         }
         # Turn dict of lists into list of dicts
         return (
-            {**base_record, **dict(zip(records, row))}
-            for row in zip(*records.values())
+            {**base_record, **dict(zip(records, row))}  # noqa: B905
+            for row in zip(*records.values())  # noqa: B905
         )
 
     def _convert(self, value, converter):
@@ -656,7 +656,8 @@ class PrecipitationObservationsParser(ObservationsParser):
         """
         a, b, c = itertools.tee(it, 3)
         next(c, None)
-        return zip(
+        # Iterables have different lengths on purpose, cannot be strict
+        return zip(  # noqa: B905
             itertools.chain([None], a),
             b,
             itertools.chain(c, [None]),

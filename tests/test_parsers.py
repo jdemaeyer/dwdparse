@@ -1,4 +1,5 @@
 import datetime
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -693,3 +694,26 @@ def test_parser_parse_accepts_the_extras_api_forwards():
     signature has to admit them even though only some parsers use them."""
     with pytest.raises(NotImplementedError):
         Parser().parse('some.zip', meta_path='meta.zip')
+
+
+def test_mosmix_parser_rejects_blank_value():
+    """`.split()` on a blank value yields no values at all, so it is the
+    count check that rejects it."""
+    kml = 'http://www.opengis.net/kml/2.2'
+    dwd = (
+        'https://opendata.dwd.de/weather/lib/'
+        'pointforecast_dwd_extension_V1_0.xsd')
+    place = ET.fromstring(
+        f'<kml:Placemark xmlns:kml="{kml}" xmlns:dwd="{dwd}">'
+        '<kml:name>01049</kml:name>'
+        '<kml:description>Test Station</kml:description>'
+        '<kml:Point><kml:coordinates>9.0,50.0,100.0</kml:coordinates>'
+        '</kml:Point>'
+        '<kml:ExtendedData>'
+        '<dwd:Forecast dwd:elementName="TTT"><dwd:value>  </dwd:value>'
+        '</dwd:Forecast>'
+        '</kml:ExtendedData>'
+        '</kml:Placemark>')
+    with pytest.raises(ValueError, match="Expected 1 values .* got 0"):
+        MOSMIXParser().parse_station(
+            place, {'kml': kml, 'dwd': dwd}, [None], 'source')

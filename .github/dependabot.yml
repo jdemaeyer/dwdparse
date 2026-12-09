@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # requirements-dev.txt is compiled from requirements-dev.in with
+  # `uv pip compile`; the `uv` ecosystem re-compiles it (the `pip` ecosystem
+  # would run pip-compile instead).
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]

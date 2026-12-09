@@ -1,4 +1,5 @@
 import datetime
+import io
 import tarfile
 import xml.etree.ElementTree as ET
 
@@ -788,3 +789,143 @@ def test_mosmix_parser_rejects_blank_value():
     with pytest.raises(ValueError, match="Expected 1 values .* got 0"):
         MOSMIXParser().parse_station(
             place, {'kml': kml, 'dwd': dwd}, [None], 'source')
+
+
+MOSMIX_NS = {
+    'kml': 'http://www.opengis.net/kml/2.2',
+    'dwd': (
+        'https://opendata.dwd.de/weather/lib/'
+        'pointforecast_dwd_extension_V1_0.xsd'),
+}
+
+
+def _placemark(body=''):
+    return ET.fromstring(
+        '<kml:Placemark xmlns:kml="http://www.opengis.net/kml/2.2">'
+        f'{body}</kml:Placemark>')
+
+
+def test_mosmix_parser_skips_station_without_coordinates(caplog):
+    """A station without coordinates is skipped with a warning."""
+    place = _placemark(
+        '<kml:name>01049</kml:name>'
+        '<kml:description>Test Station</kml:description>')
+    records = MOSMIXParser().parse_station(place, MOSMIX_NS, [], 'source')
+    assert records == []
+    assert "Ignoring station without coordinates" in caplog.text
+
+
+def test_mosmix_parser_rejects_station_without_name():
+    """Used to fail with "'NoneType' object has no attribute 'text'",
+    without naming the element."""
+    with pytest.raises(ValueError, match="Missing kml:name"):
+        MOSMIXParser().parse_station(_placemark(), MOSMIX_NS, [], 'source')
+
+
+def test_mosmix_parser_rejects_station_without_description():
+    place = _placemark('<kml:name>01049</kml:name>')
+    with pytest.raises(ValueError, match="Missing kml:description"):
+        MOSMIXParser().parse_station(place, MOSMIX_NS, [], 'source')
+
+
+def test_mosmix_parser_allows_empty_name_and_description():
+    """Empty elements are data, not errors: only a missing one raises."""
+    place = _placemark(
+        '<kml:name/>'
+        '<kml:description/>'
+        '<kml:Point><kml:coordinates>9.0,50.0,100.0</kml:coordinates>'
+        '</kml:Point>'
+        '<kml:ExtendedData/>')
+    records = list(
+        MOSMIXParser().parse_station(place, MOSMIX_NS, [None], 'source'))
+    assert len(records) == 1
+    assert records[0]['station_name'] is None
+    assert records[0]['wmo_station_id'] is None
+
+
+def test_cap_parser_skips_event_code_with_empty_value_name():
+    """An empty valueName must not abort the alert: the remaining
+    eventCode elements still have to be searched for II."""
+    ns = 'urn:oasis:names:tc:emergency:cap:1.2'
+    info = ET.fromstring(
+        f'<info xmlns="{ns}">'
+        '<eventCode><valueName/><value>x</value></eventCode>'
+        '<eventCode><valueName>II</valueName><value>42</value></eventCode>'
+        '</info>')
+    assert CAPParser()._parse_event_code(info) == 42
+
+
+def test_mosmix_parser_rejects_station_without_extended_data():
+    place = _placemark(
+        '<kml:name>01049</kml:name>'
+        '<kml:description>Test Station</kml:description>'
+        '<kml:Point><kml:coordinates>9.0,50.0,100.0</kml:coordinates>'
+        '</kml:Point>')
+    with pytest.raises(ValueError, match="Missing kml:ExtendedData"):
+        MOSMIXParser().parse_station(place, MOSMIX_NS, [None], 'source')
+
+
+def test_mosmix_parser_rejects_forecast_without_value():
+    place = _placemark(
+        '<kml:name>01049</kml:name>'
+        '<kml:description>Test Station</kml:description>'
+        '<kml:Point><kml:coordinates>9.0,50.0,100.0</kml:coordinates>'
+        '</kml:Point>'
+        '<kml:ExtendedData>'
+        '<dwd:Forecast xmlns:dwd="' + MOSMIX_NS['dwd'] + '" '
+        'dwd:elementName="TTT"/>'
+        '</kml:ExtendedData>')
+    with pytest.raises(ValueError, match="Missing dwd:value"):
+        MOSMIXParser().parse_station(place, MOSMIX_NS, [None], 'source')
+
+
+CAP_NS = 'urn:oasis:names:tc:emergency:cap:1.2'
+
+
+def test_cap_parser_rejects_alert_without_identifier():
+    alert = io.BytesIO(f'<alert xmlns="{CAP_NS}"></alert>'.encode())
+    with pytest.raises(ValueError, match="Missing cap:identifier"):
+        CAPParser().parse_event(alert)
+
+
+def test_cap_parser_rejects_info_without_language():
+    alert = io.BytesIO(
+        f'<alert xmlns="{CAP_NS}"><info/></alert>'.encode())
+    with pytest.raises(ValueError, match="Missing cap:language"):
+        CAPParser().parse_event(alert)
+
+
+@pytest.mark.parametrize(
+    'body, missing',
+    [
+        ('<eventCode/>', 'cap:valueName'),
+        ('<eventCode><valueName>II</valueName></eventCode>', 'cap:value'),
+    ])
+def test_cap_parser_rejects_incomplete_event_code(body, missing):
+    info = ET.fromstring(f'<info xmlns="{CAP_NS}">{body}</info>')
+    with pytest.raises(ValueError, match=f"Missing {missing} "):
+        CAPParser()._parse_event_code(info)
+
+
+@pytest.mark.parametrize(
+    'geocode, missing',
+    [
+        ('<geocode/>', 'cap:valueName'),
+        ('<geocode><valueName>WARNCELLID</valueName></geocode>', 'cap:value'),
+    ])
+def test_cap_parser_rejects_incomplete_geocode(geocode, missing):
+    info = ET.fromstring(
+        f'<info xmlns="{CAP_NS}"><area>{geocode}</area></info>')
+    with pytest.raises(ValueError, match=f"Missing {missing} "):
+        list(CAPParser()._parse_warn_cell_ids(info))
+
+
+def test_radolan_parser_rejects_header_without_offset(data_dir):
+    with tarfile.open(data_dir / 'DE1200_RV2305081330.tar.bz2') as tar:
+        raw = tar.extractfile(tar.getmembers()[0]).read()
+    header, sep, _ = raw.partition(b'\x03')
+    assert b'VV' in header
+    # Same length, so the byte count in the header stays valid
+    f = io.BytesIO(header.replace(b'VV', b'XX') + sep)
+    with pytest.raises(ValueError, match="Expected forecast offset VV"):
+        RADOLANParser().parse_header(f)

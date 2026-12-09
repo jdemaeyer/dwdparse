@@ -41,6 +41,7 @@ jobs:
       - name: Set up uv with Python 3.13
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          # Same Python as the release job below builds with.
           python-version: "3.13"
           enable-cache: true
       - name: Install build tools

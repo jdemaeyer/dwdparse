@@ -30,12 +30,29 @@ Tracker = "https://github.com/jdemaeyer/dwdparse/issues/"
 [dependency-groups]
 dev = ["pytest", "ruff"]
 packaging = ["build", "twine"]
+# numpy (pulled in by h5py at runtime) is here for its type information.
+typing = ["mypy", "numpy"]
 
 [tool.setuptools]
 packages = ["dwdparse"]
 
+[tool.setuptools.package-data]
+dwdparse = ["py.typed"]
+
 [tool.setuptools.dynamic]
 version = { attr = "dwdparse.__version__" }
+
+[tool.mypy]
+files = ["dwdparse"]
+# The floor from requires-python, whatever Python mypy runs on.
+python_version = "3.11"
+strict = true
+
+# h5py and ijson ship no type information; pyfive is an optional h5py
+# fallback, not a dependency.
+[[tool.mypy.overrides]]
+module = ["h5py", "ijson", "pyfive"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 79

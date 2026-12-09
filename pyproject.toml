@@ -29,6 +29,7 @@ Tracker = "https://github.com/jdemaeyer/dwdparse/issues/"
 
 [dependency-groups]
 dev = ["pytest", "ruff"]
+packaging = ["build", "twine"]
 
 [tool.setuptools]
 packages = ["dwdparse"]

@@ -31,6 +31,25 @@ jobs:
         run: uv run --no-sync ruff check .
       - name: Test
         run: uv run --no-sync pytest
+  # Guards the release: a package that does not build, or metadata/README that
+  # PyPI would reject, is caught on the pull request and not at release.
+  packaging:
+    name: Check Packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up uv with Python 3.13
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # Same Python as the release job below builds with.
+          python-version: "3.13"
+          enable-cache: true
+      - name: Install build tools
+        run: uv sync --locked --only-group packaging
+      - name: Build sdist and wheel
+        run: uv run --no-sync python -m build
+      - name: Check package metadata
+        run: uv run --no-sync twine check --strict dist/*
   push-to-pypi:
     name: Push Python Package to PyPI
     if: startsWith(github.ref, 'refs/tags/v')

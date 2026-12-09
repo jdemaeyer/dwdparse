@@ -58,11 +58,6 @@ class Parser:
         prefix, tag = tag.split(':')
         return element.tag == f'{{{ns[prefix]}}}{tag}'
 
-    @staticmethod
-    def _iso_z_to_utc(timestamp_str):
-        # `datetime.fromisoformat` rejected `Z` before Python 3.11.
-        return re.sub(r'Z$', '+00:00', timestamp_str)
-
     def sanitize_record(self, record):
         for field, value in record.items():
             if value is None:
@@ -165,7 +160,7 @@ class MOSMIXParser(Parser):
 
     def parse_timestamps(self, steps, ns):
         return [
-            datetime.datetime.fromisoformat(self._iso_z_to_utc(el.text))
+            datetime.datetime.fromisoformat(el.text)
             for el in steps.findall('dwd:TimeStep', ns)
         ]
 
@@ -1120,9 +1115,7 @@ class CAPParser(Parser):
         for field in self.TIMESTAMP_FIELDS:
             if event[field] is None:
                 continue
-            event[field] = datetime.datetime.fromisoformat(
-                self._iso_z_to_utc(event[field])
-            )
+            event[field] = datetime.datetime.fromisoformat(event[field])
 
 
 def get_parser(filename):

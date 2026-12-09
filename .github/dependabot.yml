@@ -1,8 +1,6 @@
 version: 2
 updates:
-  # requirements-dev.txt is compiled from requirements-dev.in with
-  # `uv pip compile`; the `uv` ecosystem re-compiles it (the `pip` ecosystem
-  # would run pip-compile instead).
+  # The `uv` ecosystem updates uv.lock.
   - package-ecosystem: "uv"
     directory: "/"
     schedule:

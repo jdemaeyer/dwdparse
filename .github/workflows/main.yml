@@ -13,9 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # No 3.15 yet: h5py (in .[all]) has no cp315 wheel, and building it
-        # from source fails without libhdf5 on the runner. Add 3.15 once
-        # h5py publishes 3.15 wheels.
+        # No 3.15 yet: h5py (pinned in requirements-dev.txt) has no cp315
+        # wheel, and building it from source fails without libhdf5 on the
+        # runner. Adding 3.15 needs h5py to publish 3.15 wheels, and also a
+        # different pin set: no numpy release has wheels for both 3.11 and
+        # 3.15, so either drop 3.11 or compile requirements-dev.txt with
+        # `--universal` (one numpy pin per Python range).
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +29,10 @@ jobs:
           cache: 'pip'
           cache-dependency-path: 'requirements-dev.txt'
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt && pip install '.[all]'
+        # requirements-dev.txt pins the optional dependencies (the `all`
+        # extra) along with the test tooling, so dwdparse itself is installed
+        # without resolving anything on top of those pins.
+        run: pip install -r requirements-dev.txt && pip install --no-deps .
       - name: Lint
         run: ruff check .
       - name: Test

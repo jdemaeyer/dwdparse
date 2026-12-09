@@ -929,3 +929,124 @@ def test_radolan_parser_rejects_header_without_offset(data_dir):
     f = io.BytesIO(header.replace(b'VV', b'XX') + sep)
     with pytest.raises(ValueError, match="Expected forecast offset VV"):
         RADOLANParser().parse_header(f)
+
+
+def _mosmix_file(issue_time='2024-01-01T00:00:00.000Z',
+                 time_step='2024-01-01T01:00:00.000Z', value='273.15'):
+    return io.BytesIO((
+        f'<kml:kml xmlns:kml="{MOSMIX_NS["kml"]}" '
+        f'xmlns:dwd="{MOSMIX_NS["dwd"]}"><kml:Document>'
+        '<kml:ExtendedData><dwd:ProductDefinition>'
+        '<dwd:ProductID>MOSMIX_L</dwd:ProductID>'
+        f'<dwd:IssueTime>{issue_time}</dwd:IssueTime>'
+        '<dwd:ForecastTimeSteps>'
+        f'<dwd:TimeStep>{time_step}</dwd:TimeStep>'
+        '</dwd:ForecastTimeSteps>'
+        '</dwd:ProductDefinition></kml:ExtendedData>'
+        '<kml:Placemark><kml:name>01049</kml:name>'
+        '<kml:description>Test Station</kml:description>'
+        '<kml:Point><kml:coordinates>9.0,50.0,100.0</kml:coordinates>'
+        '</kml:Point><kml:ExtendedData>'
+        '<dwd:Forecast dwd:elementName="TTT">'
+        f'<dwd:value>{value}</dwd:value></dwd:Forecast>'
+        '</kml:ExtendedData></kml:Placemark>'
+        '</kml:Document></kml:kml>').encode())
+
+
+@pytest.mark.parametrize('empty', ['<{0}/>', '<{0}></{0}>'])
+@pytest.mark.parametrize(
+    'field, tag',
+    [
+        ('issue_time', 'dwd:IssueTime'),
+        ('time_step', 'dwd:TimeStep'),
+        ('value', 'dwd:value'),
+    ])
+def test_mosmix_parser_rejects_empty_element(field, tag, empty):
+    """Used to fail with an AttributeError or TypeError on None."""
+    f = _mosmix_file(**{field: ''})
+    f = io.BytesIO(
+        f.getvalue().replace(
+            f'<{tag}></{tag}>'.encode(), empty.format(tag).encode()))
+    with pytest.raises(ValueError, match=f"Empty {tag} element"):
+        list(MOSMIXParser()._parse_stream(f))
+
+
+def test_mosmix_parser_whitespace_only_text_behaves_as_before():
+    """Only an empty element raises the new error, not blank text."""
+    records = list(MOSMIXParser()._parse_stream(_mosmix_file(issue_time=' ')))
+    assert records[0]['source'] == 'MOSMIX_L: '
+    with pytest.raises(ValueError, match="Invalid isoformat string"):
+        list(MOSMIXParser()._parse_stream(_mosmix_file(time_step=' ')))
+    with pytest.raises(ValueError, match="Expected 1 values for temperature"):
+        list(MOSMIXParser()._parse_stream(_mosmix_file(value=' ')))
+
+
+def _cap_file(identifier='a.b.1', status='Actual', language='de-DE',
+              event_code_value='42', geocode_value='7'):
+    return io.BytesIO((
+        f'<alert xmlns="{CAP_NS}">'
+        f'<identifier>{identifier}</identifier>'
+        f'<status>{status}</status>'
+        f'<info><language>{language}</language>'
+        '<event>E</event><headline>H</headline><description>D</description>'
+        '<instruction>I</instruction>'
+        '<eventCode><valueName>II</valueName>'
+        f'<value>{event_code_value}</value></eventCode>'
+        '<area><geocode><valueName>WARNCELLID</valueName>'
+        f'<value>{geocode_value}</value></geocode></area></info>'
+        f'<info><language>en-GB</language>'
+        '<event>E</event><headline>H</headline><description>D</description>'
+        '<instruction>I</instruction><category>Met</category>'
+        '<responseType>Prepare</responseType><urgency>Immediate</urgency>'
+        '<severity>Minor</severity><certainty>Likely</certainty>'
+        '<effective>2024-01-01T00:00:00+01:00</effective>'
+        '<onset>2024-01-01T00:00:00+01:00</onset></info>'
+        '</alert>').encode())
+
+
+@pytest.mark.parametrize('empty', ['<{0}/>', '<{0}></{0}>'])
+@pytest.mark.parametrize(
+    'field, tag',
+    [
+        ('identifier', 'identifier'),
+        ('status', 'status'),
+        ('language', 'language'),
+        ('event_code_value', 'value'),
+        ('geocode_value', 'value'),
+    ])
+def test_cap_parser_rejects_empty_element(field, tag, empty):
+    """Used to fail with an AttributeError or TypeError on None."""
+    f = _cap_file(**{field: 'EMPTY'})
+    f = io.BytesIO(
+        f.getvalue().replace(
+            f'<{tag}>EMPTY</{tag}>'.encode(), empty.format(tag).encode()))
+    with pytest.raises(ValueError, match=f"Empty cap:{tag} element"):
+        CAPParser().parse_event(f)
+
+
+def test_cap_parser_whitespace_only_text_behaves_as_before():
+    """Only an empty element raises the new error, not blank text."""
+    assert CAPParser().parse_event(_cap_file(identifier=' '))['id'] == ' '
+    assert CAPParser().parse_event(_cap_file(status=' '))['status'] == ' '
+    # A blank language matches no known one: its texts are left out.
+    event = CAPParser().parse_event(_cap_file(language=' '))
+    assert 'event_de' not in event
+    assert event['event_en'] == 'E'
+    with pytest.raises(ValueError, match="invalid literal for int"):
+        CAPParser().parse_event(_cap_file(event_code_value=' '))
+    with pytest.raises(ValueError, match="invalid literal for int"):
+        CAPParser().parse_event(_cap_file(geocode_value=' '))
+
+
+def test_cap_parser_allows_empty_value_of_other_code():
+    """Only the value of the II / WARNCELLID entries is required."""
+    f = _cap_file()
+    f = io.BytesIO(f.getvalue().replace(
+        b'<valueName>II</valueName><value>42</value>',
+        b'<valueName>ZZ</valueName><value/>'))
+    assert CAPParser().parse_event(f)['event_code'] is None
+    f = _cap_file()
+    f = io.BytesIO(f.getvalue().replace(
+        b'<valueName>WARNCELLID</valueName><value>7</value>',
+        b'<valueName>ZZ</valueName><value/>'))
+    assert CAPParser().parse_event(f)['warn_cell_ids'] == []

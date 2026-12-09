@@ -66,12 +66,22 @@ class Parser:
         return element.tag == f'{{{ns[prefix]}}}{tag}'
 
     @staticmethod
-    def _find_text(element, tag, ns):
-        """Return a required child's text (None if the element is empty)."""
+    def _non_empty(text, tag):
+        """Return the text of an element that must not be empty."""
+        if text is None:
+            raise ValueError(f"Empty {tag} element")
+        return text
+
+    @classmethod
+    def _find_text(cls, element, tag, ns, non_empty=False):
+        """Return a required child's text.
+
+        An element without text gives None, or a ValueError if non_empty.
+        """
         child = element.find(tag, ns)
         if child is None:
             raise ValueError(f"Missing {tag} element")
-        return child.text
+        return cls._non_empty(child.text, tag) if non_empty else child.text
 
     def sanitize_record(self, record):
         for field, value in record.items():
@@ -168,7 +178,7 @@ class MOSMIXParser(Parser):
             elif self._is_tag(element, 'dwd:IssueTime', ns):
                 if source is None:
                     raise ValueError("Unexpected issue time w/o ID")
-                source += ':' + element.text
+                source += ':' + self._non_empty(element.text, 'dwd:IssueTime')
             elif self._is_tag(element, 'dwd:ForecastTimeSteps', ns):
                 if timestamps is not None:
                     raise ValueError("Unexpected extra time steps")
@@ -185,7 +195,8 @@ class MOSMIXParser(Parser):
 
     def parse_timestamps(self, steps, ns):
         return [
-            datetime.datetime.fromisoformat(el.text)
+            datetime.datetime.fromisoformat(
+                self._non_empty(el.text, 'dwd:TimeStep'))
             for el in steps.findall('dwd:TimeStep', ns)
         ]
 
@@ -212,7 +223,8 @@ class MOSMIXParser(Parser):
                 column = self.ELEMENTS[param]
             except KeyError:
                 continue
-            values_str = self._find_text(forecast, 'dwd:value', ns)
+            values_str = self._find_text(
+                forecast, 'dwd:value', ns, non_empty=True)
             converter = getattr(self, f'parse_{column}', float)
             # XXX: Roughly 10 % of our parsing time is spent here
             records[column] = [
@@ -1118,14 +1130,17 @@ class CAPParser(Parser):
                     element,
                     'cap:identifier',
                     self.ns,
+                    non_empty=True,
                 ).rsplit('.', 1)[0]
             elif self._is_tag(element, 'cap:status', self.ns):
-                event['status'] = element.text.lower()
+                event['status'] = self._non_empty(
+                    element.text, 'cap:status').lower()
         self.sanitize_event(event)
         return event
 
     def _parse_info(self, event, element):
-        lang = self._find_text(element, 'cap:language', self.ns).split('-')[0]
+        lang = self._find_text(
+            element, 'cap:language', self.ns, non_empty=True).split('-')[0]
         tag_map = self.TAG_MAP.get(lang, {})
         for tag, field in tag_map.items():
             e = element.find(f'cap:{tag}', self.ns)
@@ -1144,13 +1159,15 @@ class CAPParser(Parser):
         for ec_element in element.findall('cap:eventCode', self.ns):
             name = self._find_text(ec_element, 'cap:valueName', self.ns)
             if name == 'II':
-                return int(self._find_text(ec_element, 'cap:value', self.ns))
+                return int(self._find_text(
+                    ec_element, 'cap:value', self.ns, non_empty=True))
 
     def _parse_warn_cell_ids(self, element):
         for gc_element in element.findall('cap:area/cap:geocode', self.ns):
             name = self._find_text(gc_element, 'cap:valueName', self.ns)
             if name == 'WARNCELLID':
-                yield int(self._find_text(gc_element, 'cap:value', self.ns))
+                yield int(self._find_text(
+                    gc_element, 'cap:value', self.ns, non_empty=True))
 
     def sanitize_event(self, event):
         for field in self.TOKEN_FIELDS:

@@ -65,7 +65,7 @@ option and the example section with `dwdparse --help`.
    ```
 
 2. In Python, import one of the `dwdparse` parsers (or the `get_parser`
-   utility function) from `dwdparse`, then call it's `parse()` method with the
+   utility function) from `dwdparse`, then call its `parse()` method with the
    path of the file you would like to parse. This will return an iterable over
    weather records:
    ```python
@@ -75,6 +75,8 @@ option and the example section with `dwdparse --help`.
    DWD_FILE_PATH = 'stundenwerte_TU_01766_akt.zip'
 
    parser_class = get_parser(DWD_FILE_PATH)
+   if parser_class is None:
+       raise ValueError(f'No parser found for {DWD_FILE_PATH}')
    parser = parser_class()
 
    for record in parser.parse(DWD_FILE_PATH):

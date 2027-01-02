@@ -1,7 +1,7 @@
 import json
 import logging
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
 
@@ -12,7 +12,7 @@ def configure_logging() -> None:
     logging.getLogger('urllib3').setLevel(logging.WARNING)
 
 
-def dump_records(it: Iterable[dict[str, Any]]) -> None:
+def dump_records(it: Iterable[Mapping[str, Any]]) -> None:
     for record in it:
         print(json.dumps(record, default=str))
 

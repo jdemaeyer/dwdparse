@@ -12,10 +12,28 @@ import sys
 import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
-from typing import IO, Any, Literal, TypeVar, cast, overload
+from typing import IO, Any, Generic, Literal, TypeVar, cast, overload
 
+from dwdparse.records import (
+    CAPRecord,
+    CloudCoverObservationsRecord,
+    CurrentObservationsRecord,
+    DewPointObservationsRecord,
+    MOSMIXRecord,
+    ObservationsRecord,
+    PrecipitationObservationsRecord,
+    PressureObservationsRecord,
+    RadarRecord,
+    SolarRadiationObservationsRecord,
+    SunshineObservationsRecord,
+    SYNOPRecord,
+    TemperatureObservationsRecord,
+    VisibilityObservationsRecord,
+    WindGustsObservationsRecord,
+    WindObservationsRecord,
+)
 from dwdparse.stations import (
     dwd_id_to_wmo,
     wmo_id_to_dwd,
@@ -45,6 +63,9 @@ _BOUNDED_FIELDS = {
 
 
 _T = TypeVar('_T')
+# The type of the records a parser yields
+_R_co = TypeVar('_R_co', bound=Mapping[str, object], covariant=True)
+_Obs_co = TypeVar('_Obs_co', bound=ObservationsRecord, covariant=True)
 Record = dict[str, Any]
 StrPath = str | os.PathLike[str]
 LatLonHistory = dict[datetime.datetime, tuple[float, float, float, str]]
@@ -54,7 +75,7 @@ class SkipRecord(Exception):
     pass
 
 
-class Parser:
+class Parser(Generic[_R_co]):
 
     @property
     def logger(self) -> logging.Logger:
@@ -63,7 +84,7 @@ class Parser:
             self._logger = logging.getLogger(name)
         return self._logger
 
-    def parse(self, path: StrPath, **extra: Any) -> Iterator[Record]:
+    def parse(self, path: StrPath, **extra: Any) -> Iterator[_R_co]:
         raise NotImplementedError
 
     def get_extra_urls(self, path: StrPath) -> dict[str, str]:
@@ -170,7 +191,7 @@ class Parser:
         return value
 
 
-class MOSMIXParser(Parser):
+class MOSMIXParser(Parser[MOSMIXRecord]):
 
     ELEMENTS = {
         'DD': 'wind_direction',
@@ -193,14 +214,15 @@ class MOSMIXParser(Parser):
     def parse(  # type: ignore[override]
         self,
         path: StrPath,
-    ) -> Iterator[Record]:
+    ) -> Iterator[MOSMIXRecord]:
         self.logger.info("Parsing %s", path)
         with zipfile.ZipFile(path) as zf:
             infolist = zf.infolist()
             if len(infolist) != 1:
                 raise ValueError(f'Unexpected zip content in {path}')
             with zf.open(infolist[0]) as f:
-                yield from self._parse_stream(f)
+                yield from cast(
+                    Iterator[MOSMIXRecord], self._parse_stream(f))
 
     def _parse_stream(self, f: IO[bytes]) -> Iterator[Record]:
         timestamps = None
@@ -317,7 +339,7 @@ class MOSMIXParser(Parser):
         return kj_per_m2_to_j_per_m2(float(value))
 
 
-class SYNOPParser(Parser):
+class SYNOPParser(Parser[SYNOPRecord]):
 
     mandatory_fields = [
         'wmo_station_id', 'station_name', 'lat', 'lon', 'height', 'timestamp']
@@ -354,7 +376,7 @@ class SYNOPParser(Parser):
     def parse(  # type: ignore[override]
         self,
         path: StrPath,
-    ) -> Iterator[Record]:
+    ) -> Iterator[SYNOPRecord]:
         self.logger.info("Parsing %s", path)
         with bz2.open(path) as f:
             if not f.read(1):
@@ -365,7 +387,7 @@ class SYNOPParser(Parser):
                     with suppress(SkipRecord):
                         record = self.parse_message(message)
                         self.sanitize_record(record)
-                        yield record
+                        yield cast(SYNOPRecord, record)
 
     def _get_message_blocks(self, f: IO[bytes]) -> Any:
         with suppress(ImportError):
@@ -468,7 +490,7 @@ class SYNOPParser(Parser):
             record['condition'] = synop_past_weather_code_to_condition(value)
 
 
-class CurrentObservationsParser(Parser):
+class CurrentObservationsParser(Parser[CurrentObservationsRecord]):
 
     ELEMENTS = {
         'cloud_cover_total': 'cloud_cover',
@@ -510,7 +532,7 @@ class CurrentObservationsParser(Parser):
         lon: float | None = None,
         height: float | None = None,
         station_name: str | None = None,
-    ) -> Iterator[Record]:
+    ) -> Iterator[CurrentObservationsRecord]:
         self.logger.info("Parsing %s", path)
         with open(path) as f:
             reader = csv.DictReader(f, delimiter=';')
@@ -519,7 +541,7 @@ class CurrentObservationsParser(Parser):
             # Skip row with German header titles
             next(reader)
             for row in reader:
-                yield {
+                yield cast(CurrentObservationsRecord, {
                     'observation_type': 'current',
                     'lat': lat,
                     'lon': lon,
@@ -528,7 +550,7 @@ class CurrentObservationsParser(Parser):
                     'wmo_station_id': wmo_station_id,
                     'station_name': station_name,
                     **self.parse_row(row)
-                }
+                })
 
     def parse_row(self, row: dict[str, str]) -> Record:
         record: Record = {
@@ -552,13 +574,13 @@ class CurrentObservationsParser(Parser):
                 record[element] = converter(record[element])
 
 
-class ObservationsParser(Parser):
+class ObservationsParser(Parser[_Obs_co]):
 
     elements: dict[str, str] = {}
     converters: dict[str, Callable[[float], Any]] = {}
     ignored_values: dict[str, list[str]] = {}
 
-    def parse(self, path: StrPath, **extra: Any) -> Iterator[Record]:
+    def parse(self, path: StrPath, **extra: Any) -> Iterator[_Obs_co]:
         self.logger.info("Parsing %s", path)
         with zipfile.ZipFile(path) as zf:
             dwd_station_id = self.parse_station_id(zf, **extra)
@@ -569,12 +591,12 @@ class ObservationsParser(Parser):
                 **extra,
             )
             for record in self.parse_records(zf, lat_lon_history, **extra):
-                yield {
+                yield cast(_Obs_co, {
                     'observation_type': 'historical',
                     'dwd_station_id': dwd_station_id,
                     'wmo_station_id': wmo_station_id,
                     **record
-                }
+                })
 
     def parse_station_id(self, zf: zipfile.ZipFile, **extra: Any) -> str:
         for filename in zf.namelist():
@@ -690,7 +712,7 @@ class ObservationsParser(Parser):
         return False
 
 
-class TenMinutesObservationsParser(ObservationsParser):
+class TenMinutesObservationsParser(ObservationsParser[_Obs_co]):
 
     META_DATA_URL: str | None = None
     TRIGGER_MINUTE = 0
@@ -766,7 +788,8 @@ class TenMinutesObservationsParser(ObservationsParser):
         raise NotImplementedError
 
 
-class CloudCoverObservationsParser(ObservationsParser):
+class CloudCoverObservationsParser(
+        ObservationsParser[CloudCoverObservationsRecord]):
 
     elements = {
         'cloud_cover': ' V_N',
@@ -779,7 +802,8 @@ class CloudCoverObservationsParser(ObservationsParser):
     }
 
 
-class DewPointObservationsParser(ObservationsParser):
+class DewPointObservationsParser(
+        ObservationsParser[DewPointObservationsRecord]):
 
     elements = {
         'dew_point': '  TD',
@@ -789,7 +813,8 @@ class DewPointObservationsParser(ObservationsParser):
     }
 
 
-class TemperatureObservationsParser(ObservationsParser):
+class TemperatureObservationsParser(
+        ObservationsParser[TemperatureObservationsRecord]):
 
     elements = {
         'relative_humidity': 'RF_TU',
@@ -800,7 +825,8 @@ class TemperatureObservationsParser(ObservationsParser):
     }
 
 
-class PrecipitationObservationsParser(ObservationsParser):
+class PrecipitationObservationsParser(
+        ObservationsParser[PrecipitationObservationsRecord]):
 
     elements = {
         'precipitation': '  R1',
@@ -859,7 +885,8 @@ class PrecipitationObservationsParser(ObservationsParser):
         return row
 
 
-class VisibilityObservationsParser(ObservationsParser):
+class VisibilityObservationsParser(
+        ObservationsParser[VisibilityObservationsRecord]):
 
     elements = {
         'visibility': 'V_VV',
@@ -869,7 +896,8 @@ class VisibilityObservationsParser(ObservationsParser):
     }
 
 
-class WindObservationsParser(ObservationsParser):
+class WindObservationsParser(
+        ObservationsParser[WindObservationsRecord]):
 
     elements = {
         'wind_speed': '   F',
@@ -883,7 +911,8 @@ class WindObservationsParser(ObservationsParser):
     }
 
 
-class WindGustsObservationsParser(TenMinutesObservationsParser):
+class WindGustsObservationsParser(
+        TenMinutesObservationsParser[WindGustsObservationsRecord]):
 
     META_DATA_URL = (
         'https://opendata.dwd.de/climate_environment/CDC/observations_germany/'
@@ -924,7 +953,8 @@ class WindGustsObservationsParser(TenMinutesObservationsParser):
         }
 
 
-class SunshineObservationsParser(ObservationsParser):
+class SunshineObservationsParser(
+        ObservationsParser[SunshineObservationsRecord]):
 
     elements = {
         'sunshine': 'SD_SO',
@@ -934,7 +964,8 @@ class SunshineObservationsParser(ObservationsParser):
     }
 
 
-class PressureObservationsParser(ObservationsParser):
+class PressureObservationsParser(
+        ObservationsParser[PressureObservationsRecord]):
 
     elements = {
         'pressure_msl': '   P',
@@ -971,7 +1002,8 @@ class PressureObservationsParser(ObservationsParser):
         return elements
 
 
-class SolarRadiationObservationsParser(TenMinutesObservationsParser):
+class SolarRadiationObservationsParser(
+        TenMinutesObservationsParser[SolarRadiationObservationsRecord]):
 
     META_DATA_URL = (
         'https://opendata.dwd.de/climate_environment/CDC/observations_germany/'
@@ -1014,7 +1046,7 @@ class SolarRadiationObservationsParser(TenMinutesObservationsParser):
         }
 
 
-class RADOLANParser(Parser):
+class RADOLANParser(Parser[RadarRecord]):
 
     PRODUCT = 'RV'
     WMO_ID = '10000'  # WMO ID for composite products
@@ -1034,13 +1066,13 @@ class RADOLANParser(Parser):
     def parse(  # type: ignore[override]
         self,
         path: StrPath,
-    ) -> Iterator[Record]:
+    ) -> Iterator[RadarRecord]:
         with tarfile.open(path, 'r:bz2') as tar:
             for filename in sorted(tar.getnames()):
                 f = tar.extractfile(filename)
                 if f is None:
                     continue
-                yield self.parse_single(f)
+                yield cast(RadarRecord, self.parse_single(f))
 
     def parse_single(self, f: IO[bytes]) -> Record:
         product, timestamp, offset = self.parse_header(f)
@@ -1127,7 +1159,7 @@ class RADOLANParser(Parser):
         ]
 
 
-class RadarParser(Parser):
+class RadarParser(Parser[RadarRecord]):
 
     PRODUCT = 'RV'
     PRODUCT_NAME = 'RV_top_view'
@@ -1140,13 +1172,13 @@ class RadarParser(Parser):
     def parse(  # type: ignore[override]
         self,
         path: StrPath,
-    ) -> Iterator[Record]:
+    ) -> Iterator[RadarRecord]:
         with tarfile.open(path, 'r') as tar:
             for filename in sorted(tar.getnames()):
                 f = tar.extractfile(filename)
                 if f is None:
                     continue
-                yield self.parse_single(f)
+                yield cast(RadarRecord, self.parse_single(f))
 
     def parse_single(self, f: IO[bytes]) -> Record:
         try:
@@ -1248,7 +1280,7 @@ class RadarParser(Parser):
         return cast(Any, np.where(np.isnan(arr), None, arr)).tolist()
 
 
-class CAPParser(Parser):
+class CAPParser(Parser[CAPRecord]):
 
     ns = {
         'cap': 'urn:oasis:names:tc:emergency:cap:1.2',
@@ -1296,12 +1328,12 @@ class CAPParser(Parser):
     def parse(  # type: ignore[override]
         self,
         path: StrPath,
-    ) -> Iterator[Record]:
+    ) -> Iterator[CAPRecord]:
         self.logger.info("Parsing %s", path)
         with zipfile.ZipFile(path) as zf:
             for info in zf.infolist():
                 with zf.open(info) as f:
-                    yield self.parse_event(f)
+                    yield cast(CAPRecord, self.parse_event(f))
 
     def parse_event(self, f: IO[bytes]) -> Record:
         event: Record = {}
@@ -1365,7 +1397,7 @@ class CAPParser(Parser):
             event[field] = datetime.datetime.fromisoformat(event[field])
 
 
-def get_parser(filename: str) -> type[Parser] | None:
+def get_parser(filename: str) -> type[Parser[Any]] | None:
     parsers = {
         r'DE1200_RV': RADOLANParser,
         r'MOSMIX_': MOSMIXParser,

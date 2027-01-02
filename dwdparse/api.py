@@ -12,7 +12,7 @@ from dwdparse.utils import fetch
 logger = logging.getLogger(__name__)
 
 
-def _force_parser(filename: str) -> Parser:
+def _force_parser(filename: str) -> Parser[Any]:
     parser_cls = get_parser(filename)
     if parser_cls is None:
         raise ValueError(f"No parser found for {filename}")
@@ -21,7 +21,7 @@ def _force_parser(filename: str) -> Parser:
 
 def parse(
     path: StrPath,
-    parser: Parser | None = None,
+    parser: Parser[Any] | None = None,
     **extra: Any,
 ) -> Iterator[dict[str, Any]]:
     parser = parser or _force_parser(pathlib.Path(path).name)
@@ -30,7 +30,7 @@ def parse(
 
 def parse_url(
     url: str,
-    parser: Parser | None = None,
+    parser: Parser[Any] | None = None,
 ) -> Iterator[dict[str, Any]]:
     with tempfile.TemporaryDirectory() as tmpdir:
         file_path = _download(url, tmpdir)

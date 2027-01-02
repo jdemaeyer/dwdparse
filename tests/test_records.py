@@ -1,6 +1,7 @@
 import datetime
 import types
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from pathlib import Path
 from typing import (
     NotRequired,
     Required,
@@ -9,6 +10,7 @@ from typing import (
     get_args,
     get_origin,
     get_type_hints,
+    is_typeddict,
 )
 
 import pytest
@@ -33,13 +35,15 @@ from dwdparse.parsers import (
     WindObservationsParser,
 )
 
+from .utils import ParserClass
+
 
 # Longer lists, such as the rows and cells of a radar grid, are checked
 # at about this many evenly spaced items and their last one
 MAX_LIST_ITEMS = 100
 
 
-def type_errors(value, tp, where):
+def type_errors(value: object, tp: object, where: str) -> list[str]:
     """Why `value` is not of type `tp`, as a list of messages."""
     origin = get_origin(tp)
     if origin in (NotRequired, Required):
@@ -67,16 +71,21 @@ def type_errors(value, tp, where):
     elif tp is type(None):
         ok = value is None
     else:
+        assert isinstance(tp, type)
         ok = isinstance(value, tp)
     return [] if ok else [f"{where}: {value!r} is not {tp.__name__}"]
 
 
-def record_errors(record, record_type):
+def record_errors(
+    record: Mapping[str, object], record_type: type,
+) -> list[str]:
     """Why `record` does not conform to the TypedDict `record_type`."""
+    assert is_typeddict(record_type)
     hints = get_type_hints(record_type, include_extras=True)
+    required: frozenset[str] = vars(record_type)['__required_keys__']
     errors = [
         f"missing key {key}"
-        for key in sorted(record_type.__required_keys__ - record.keys())
+        for key in sorted(required - record.keys())
     ]
     errors += [
         f"undeclared key {key}" for key in sorted(record.keys() - hints.keys())
@@ -87,14 +96,16 @@ def record_errors(record, record_type):
     return errors
 
 
-def record_type_of(parser_cls):
+def record_type_of(parser_cls: ParserClass) -> type:
     """The record type `parser_cls` declares, e.g. MOSMIXRecord."""
     (base,) = vars(parser_cls)['__orig_bases__']
     (record_type,) = get_args(base)
     if 'parse' in vars(parser_cls):
         # The own `parse` must promise the same type
         hint = get_type_hints(parser_cls.parse)['return']
-        assert hint == Iterator[record_type]
+        assert get_origin(hint) is Iterator
+        assert get_args(hint) == (record_type,)
+    assert isinstance(record_type, type)
     return record_type
 
 
@@ -122,7 +133,9 @@ EXAMPLE = {
     {**EXAMPLE, 'note': None},
     {**EXAMPLE, 'note': 'text'},
 ])
-def test_record_errors_accepts_conforming_record(record):
+def test_record_errors_accepts_conforming_record(
+    record: Mapping[str, object],
+) -> None:
     assert record_errors(record, Example) == []
 
 
@@ -141,17 +154,19 @@ def test_record_errors_accepts_conforming_record(record):
     pytest.param({**EXAMPLE, 'grid': [1.5]}, id='flat-grid'),
     pytest.param({**EXAMPLE, 'grid': [[1.5, '2']]}, id='wrong-cell'),
 ])
-def test_record_errors_rejects_wrong_record(record):
+def test_record_errors_rejects_wrong_record(
+    record: Mapping[str, object],
+) -> None:
     assert record_errors(record, Example) != []
 
 
-META_PATHS = {
+META_PATHS: dict[ParserClass, str] = {
     WindGustsObservationsParser: (
         'observations_recent_extrema_wind_akt_meta.zip'),
     SolarRadiationObservationsParser: 'Meta_Daten_zehn_min_sd_01766.zip',
 }
 
-CASES = [
+CASES: list[tuple[ParserClass, str]] = [
     (MOSMIXParser, 'MOSMIX_L_LATEST.kmz'),
     (SYNOPParser, 'synop.json.bz2'),
     (CurrentObservationsParser, '10315-BEOB.csv'),
@@ -178,7 +193,9 @@ CASES = [
 
 @pytest.mark.parametrize(
     'parser_cls, filename', CASES, ids=lambda v: getattr(v, '__name__', v))
-def test_records_conform_to_record_type(parser_cls, filename, data_dir):
+def test_records_conform_to_record_type(
+    parser_cls: ParserClass, filename: str, data_dir: Path,
+) -> None:
     record_type = record_type_of(parser_cls)
     extra = {}
     if parser_cls in META_PATHS:
@@ -190,7 +207,9 @@ def test_records_conform_to_record_type(parser_cls, filename, data_dir):
         assert record_errors(record, record_type) == []
 
 
-def test_current_observations_records_conform_with_station_params(data_dir):
+def test_current_observations_records_conform_with_station_params(
+    data_dir: Path,
+) -> None:
     record_type = record_type_of(CurrentObservationsParser)
     records = list(CurrentObservationsParser().parse(
         data_dir / '10315-BEOB.csv',
@@ -200,7 +219,7 @@ def test_current_observations_records_conform_with_station_params(data_dir):
         assert record_errors(record, record_type) == []
 
 
-def test_every_parser_has_a_case():
+def test_every_parser_has_a_case() -> None:
     parser_classes = {
         obj for obj in vars(parsers).values()
         if isinstance(obj, type) and issubclass(obj, parsers.Parser)

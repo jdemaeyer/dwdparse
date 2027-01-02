@@ -43,7 +43,7 @@ dwdparse = ["py.typed"]
 version = { attr = "dwdparse.__version__" }
 
 [tool.mypy]
-files = ["dwdparse", "tests/typing_records.py"]
+files = ["dwdparse", "tests"]
 # The floor from requires-python, whatever Python mypy runs on.
 python_version = "3.11"
 strict = true
